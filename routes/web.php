@@ -65,9 +65,39 @@ Route::prefix('backend')->middleware(['auth'])->group(function () {
     // Manajemen Produk (CRUD)
     Route::resource('produk', ProdukController::class);
 
+    // --- MINGGU KE-11: Foto Tambahan Produk ---
+    // Route untuk menyimpan foto tambahan produk
+    // Sesuai modul hal.156: Route::post('foto-produk/store', ...)
+    Route::post('foto-produk/store', [ProdukController::class, 'storeFoto'])
+        ->name('foto_produk.store');
+
+    // Route untuk menghapus foto tambahan produk
+    // Sesuai modul hal.156: Route::delete('foto-produk/{id}', ...)
+    Route::delete('foto-produk/{id}', [ProdukController::class, 'destroyFoto'])
+        ->name('foto_produk.destroy');
+
     // --- MINGGU KE-9: Manajemen Data Master ---
     // Manajemen Kategori (CRUD)
     // Route::resource otomatis menghasilkan 7 route:
     // index, create, store, show, edit, update, destroy
     Route::resource('kategori', KategoriController::class);
+
+        // ── LAPORAN (Minggu Ke-12) ────────────────────────────────
+
+    // Laporan Data User
+    // GET  → tampilkan form filter (formUser)
+    // POST → cetak laporan (cetakUser) — target="_blank" buka tab baru
+    Route::get('laporan/formuser',   [UserController::class, 'formUser'])
+         ->name('laporan.formuser');
+    Route::post('laporan/cetakuser', [UserController::class, 'cetakUser'])
+         ->name('laporan.cetakuser');
+
+    // Laporan Data Produk
+    // GET  → tampilkan form filter (formProduk)
+    // POST → cetak laporan (cetakProduk) — target="_blank" buka tab baru
+    Route::get('laporan/formproduk',   [ProdukController::class, 'formProduk'])
+         ->name('laporan.formproduk');
+    Route::post('laporan/cetakproduk', [ProdukController::class, 'cetakProduk'])
+         ->name('laporan.cetakproduk');
+
 });

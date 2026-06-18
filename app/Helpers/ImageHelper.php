@@ -4,84 +4,218 @@ namespace App\Helpers;
 
 use Illuminate\Http\UploadedFile;
 
-/**
- * ImageHelper
- * Helper untuk mengelola upload, hapus, dan URL gambar
- *
- * Cara pakai:
- * use App\Helpers\ImageHelper;
- *
- * // Upload gambar
- * $namaFile = ImageHelper::upload($request->file('foto'), 'user');
- *
- * // Hapus gambar
- * ImageHelper::delete($namaFile, 'user');
- *
- * // Ambil URL gambar
- * $url = ImageHelper::url($namaFile, 'user');
- */
+// File: app/Helpers/ImageHelper.php
+// Sesuai modul Minggu Ke-10 hal.138
+// Fungsi uploadAndResize() untuk membuat thumbnail gambar
+
 class ImageHelper
 {
+    // =========================================================
+    // FUNGSI LAMA (Minggu Ke-7) - untuk upload foto User
+    // =========================================================
+
     /**
-     * Upload gambar ke folder public/image/{folder}/
-     *
-     * @param  UploadedFile $file    File yang diupload dari form
-     * @param  string       $folder  Subfolder tujuan: 'user' atau 'produk'
-     * @return string                Nama file yang disimpan (disimpan ke DB)
-     *
-     * Contoh hasil: "1714000000_abc123.jpg"
-     * File disimpan di: public/image/user/1714000000_abc123.jpg
+     * Upload gambar ke public/image/{folder}/
+     * Digunakan untuk foto User
      */
     public static function upload(UploadedFile $file, string $folder = 'user'): string
     {
-        // Buat nama file unik: timestamp + uniqid + extension
         $extension = $file->getClientOriginalExtension();
         $fileName  = time() . '_' . uniqid() . '.' . $extension;
+        $destPath  = public_path('image/' . $folder);
 
-        // Path folder tujuan
-        $destPath = public_path('image/' . $folder);
+        if (!file_exists($destPath)) {
+            mkdir($destPath, 0755, true);
+        }
+
+        $file->move($destPath, $fileName);
+        return $fileName;
+    }
+
+    /**
+     * Hapus gambar dari public/image/{folder}/
+     */
+    public static function delete(string $fileName, string $folder = 'user'): void
+    {
+        $filePath = public_path('image/' . $folder . '/' . $fileName);
+        if ($fileName && file_exists($filePath)) {
+            unlink($filePath);
+        }
+    }
+
+    // =========================================================
+    // FUNGSI BARU (Minggu Ke-10) - untuk upload + resize produk
+    // =========================================================
+
+    /**
+     * Upload gambar dengan resize (thumbnail)
+     * Sesuai modul Minggu Ke-10 hal.138
+     *
+     * Cara pakai di controller (sesuai modul):
+     *
+     *   $directory = 'storage/img-produk/';
+     *   $originalFileName = date('YmdHis') . '_' . uniqid() . '.' . $extension;
+     *
+     *   // Gambar asli (tanpa resize)
+     *   $fileName = ImageHelper::uploadAndResize($file, $directory, $originalFileName);
+     *
+     *   // Thumbnail lg (lebar 800)
+     *   ImageHelper::uploadAndResize($file, $directory, 'thumb_lg_' . $originalFileName, 800, null);
+     *
+     *   // Thumbnail md (500x519)
+     *   ImageHelper::uploadAndResize($file, $directory, 'thumb_md_' . $originalFileName, 500, 519);
+     *
+     *   // Thumbnail sm (100x110)
+     *   ImageHelper::uploadAndResize($file, $directory, 'thumb_sm_' . $originalFileName, 100, 110);
+     *
+     * @param UploadedFile $file           File yang diupload
+     * @param string       $directory      Folder tujuan relatif dari public/
+     * @param string       $fileName       Nama file output
+     * @param int|null     $width          Lebar target (null = tidak di-resize)
+     * @param int|null     $height         Tinggi target (null = proporsional)
+     * @return string      Nama file yang tersimpan
+     */
+    public static function uploadAndResize(
+        UploadedFile $file,
+        string $directory,
+        string $fileName,
+        ?int $width = null,
+        ?int $height = null
+    ): string {
+        $destPath = public_path($directory);
 
         // Buat folder jika belum ada
         if (!file_exists($destPath)) {
             mkdir($destPath, 0755, true);
         }
 
-        // Pindahkan file ke folder tujuan
-        $file->move($destPath, $fileName);
+        $fullPath  = $destPath . $fileName;
+        $extension = strtolower($file->getClientOriginalExtension());
+
+        // Jika tidak ada resize → langsung simpan file asli
+        if ($width === null && $height === null) {
+            $file->move($destPath, $fileName);
+            return $fileName;
+        }
+
+        // Proses resize dengan GD Library (sudah built-in di PHP)
+        $sourcePath  = $file->getRealPath();
+        $sourceImage = self::buatGambarDariFile($sourcePath, $extension);
+
+        // Jika GD gagal buat gambar, simpan langsung tanpa resize
+        if (!$sourceImage) {
+            return $fileName;
+        }
+
+        // Ambil dimensi asli
+        $lebarAsli  = imagesx($sourceImage);
+        $tinggiAsli = imagesy($sourceImage);
+
+        // Hitung dimensi baru
+        [$lebarBaru, $tinggiBaru] = self::hitungDimensi($lebarAsli, $tinggiAsli, $width, $height);
+
+        // Buat canvas baru
+        $gambarBaru = imagecreatetruecolor($lebarBaru, $tinggiBaru);
+
+        // Handle transparansi PNG
+        if ($extension === 'png') {
+            imagealphablending($gambarBaru, false);
+            imagesavealpha($gambarBaru, true);
+            $transparan = imagecolorallocatealpha($gambarBaru, 255, 255, 255, 127);
+            imagefill($gambarBaru, 0, 0, $transparan);
+        }
+
+        // Resize
+        imagecopyresampled(
+            $gambarBaru, $sourceImage,
+            0, 0, 0, 0,
+            $lebarBaru, $tinggiBaru,
+            $lebarAsli, $tinggiAsli
+        );
+
+        // Simpan hasil
+        self::simpanGambar($gambarBaru, $fullPath, $extension);
+
+        // Bebaskan memori
+        imagedestroy($sourceImage);
+        imagedestroy($gambarBaru);
 
         return $fileName;
     }
 
     /**
-     * Hapus gambar dari folder public/image/{folder}/
-     *
-     * @param  string $fileName  Nama file yang akan dihapus (dari DB)
-     * @param  string $folder    Subfolder: 'user' atau 'produk'
+     * Buat image resource dari file
      */
-    public static function delete(string $fileName, string $folder = 'user'): void
+    private static function buatGambarDariFile(string $path, string $ext)
     {
-        $filePath = public_path('image/' . $folder . '/' . $fileName);
-
-        // Cek dulu apakah file ada, baru hapus
-        if ($fileName && file_exists($filePath)) {
-            unlink($filePath);
-        }
+        return match ($ext) {
+            'jpg', 'jpeg' => @imagecreatefromjpeg($path),
+            'png'         => @imagecreatefrompng($path),
+            'gif'         => @imagecreatefromgif($path),
+            default       => @imagecreatefromjpeg($path),
+        };
     }
 
     /**
-     * Ambil URL lengkap gambar
-     *
-     * @param  string|null $fileName  Nama file (dari DB)
-     * @param  string      $folder    Subfolder: 'user' atau 'produk'
-     * @param  string      $default   URL gambar default jika file tidak ada
-     * @return string
+     * Simpan image resource ke file
      */
-    public static function url(?string $fileName, string $folder = 'user', string $default = ''): string
+    private static function simpanGambar($image, string $path, string $ext): void
     {
-        if ($fileName && file_exists(public_path('image/' . $folder . '/' . $fileName))) {
-            return asset('image/' . $folder . '/' . $fileName);
-        }
+        match ($ext) {
+            'jpg', 'jpeg' => imagejpeg($image, $path, 85),
+            'png'         => imagepng($image, $path, 8),
+            'gif'         => imagegif($image, $path),
+            default       => imagejpeg($image, $path, 85),
+        };
+    }
 
-        return $default ?: asset('backend/images/no-image.png');
+    /**
+     * Hitung dimensi baru (menjaga aspek rasio)
+     */
+    private static function hitungDimensi(
+        int $lebarAsli,
+        int $tinggiAsli,
+        ?int $targetLebar,
+        ?int $targetTinggi
+    ): array {
+        // Kedua dimensi ada → pakai persis
+        if ($targetLebar && $targetTinggi) {
+            return [$targetLebar, $targetTinggi];
+        }
+        // Hanya lebar → tinggi proporsional
+        if ($targetLebar) {
+            $rasio = $targetLebar / $lebarAsli;
+            return [$targetLebar, (int) ($tinggiAsli * $rasio)];
+        }
+        // Hanya tinggi → lebar proporsional
+        if ($targetTinggi) {
+            $rasio = $targetTinggi / $tinggiAsli;
+            return [(int) ($lebarAsli * $rasio), $targetTinggi];
+        }
+        return [$lebarAsli, $tinggiAsli];
+    }
+
+    /**
+     * Hapus foto produk beserta semua thumbnailnya
+     *
+     * @param string $fileName  Nama file asli (dari DB)
+     * @param string $directory Folder relatif dari public/
+     */
+    public static function hapusFotoProduk(
+        string $fileName,
+        string $directory = 'storage/img-produk/'
+    ): void {
+        $base = public_path($directory);
+        $daftarFile = [
+            $base . $fileName,
+            $base . 'thumb_lg_' . $fileName,
+            $base . 'thumb_md_' . $fileName,
+            $base . 'thumb_sm_' . $fileName,
+        ];
+        foreach ($daftarFile as $file) {
+            if (file_exists($file)) {
+                unlink($file);
+            }
+        }
     }
 }
